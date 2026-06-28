@@ -328,14 +328,59 @@ CS.
 5. Submit. Find child UUIDs from server logs (`docker logs vera-web | grep "Created child Part"`).
 6. **PASS/FAIL:** Trimming completed, children created.
 
-### Phases 4-8: SANDING through CRATING
+### Phases 4-8: SANDING through the terminal
 
 For each stage, the pattern is:
 1. Navigate to kiosk scanner, scan child UUID.
 2. If add form appears (FRAME_PRESSING), upload photo and submit start.
 3. On terminate form, upload photo, fill fields, select approved, submit.
 4. For PAINTING: assign to package, then bulk-complete by scanning package barcode.
-5. For CRATING: fill defect ratings, select approved, assign crate, upload photo.
+5. For CRATING (CP terminal): fill defect ratings, select approved, assign crate, upload photo.
+
+**Stage-mechanics cheat-sheet (verified 2026-06-28 on a full SP walk):**
+
+- **Scan-lobby stages — SANDING, FRAME_PRESSING, TRIMMING** have NO per-record
+  detail URL (`/kiosk/web/sanding/{id}` 404s). Go to the lobby
+  `/kiosk/web/<STAGE>` (uppercase) and **scan the part UUID**:
+  - SANDING: first scan **starts** ("process started… scan again to complete");
+    second scan opens the terminate form `/process-records/web/terminate/{id}`.
+  - FRAME_PRESSING: first scan opens the **start/add** form
+    `/process-records/web/add/12?part_id=…` (photo → "Start Process" → **accept
+    the JS confirm dialog**); then the lobby shows a "Terminate an Active
+    Process" → "Complete Process" link to the terminate form (photo → submit).
+- **QC and FINISHING_QC** share ONE view: `/kiosk/web/quality-check/{id}`
+  (there is **no** `/finishing-qc/{id}` route — the header reads "Finishing QC
+  Station" but the URL is the QC one). 11-star matrix → photo → outcome →
+  Complete.
+- **PAINTING = package assignment** (not paint): pick/scan a package (cap 4) →
+  "Assign to Package" leaves the PAINTING record **IN_PROGRESS** (the part is
+  held). It only COMPLETES + cascades when the package is **sealed** via
+  `/kiosk/web/painting/complete-package-confirm?package_id=<id>` → "Complete
+  Painting" (bulk-completes every in-progress painting record in the package;
+  stamps `completed_via=bulk_package`). Capacity is NOT required to seal.
+
+#### SP/CS terminal: box PACKING + sealing (box-only terminal)
+
+`/kiosk/web/PACKING` is **scan-driven** (no per-record page; `/packing/{id}`
+404s). Flow:
+
+1. **Scan the first part** → opens a box **keyed to that part's SKU**
+   ("Box SKU: SPELAEC001", capacity shown as `1/2`). The box is **SKU-gated** —
+   only same-SKU parts fit the remaining slots.
+2. **Scan each additional matching-SKU part** → fills the next slot (`2/2`).
+3. **At capacity the box AUTO-SEALS** — no separate "complete" click: the page
+   shows "Box BOX-xxxxxxx packed, label printed", every PACKING record in the
+   box flips to **COMPLETED**, and each part flips to **COMPLETED** with
+   `part.crate_uid = <box uid>` (the box reuses the `crate_uid` column).
+4. **The open-box session is NOT persisted across navigation.** If you leave
+   `/kiosk/web/PACKING` before sealing, re-scan the first part to reopen the box
+   (its PACKING record is still PENDING), then scan the rest.
+
+So filling an SP box needs **two same-SKU children** walked through the full
+route. With parity SKUs (slots 1&3 = one finishing, 2&4 = another), the two
+odd-slot children (e.g. both `SPELAEC001`) fill one box; the two even-slot
+children fill another. Verify after seal: both parts `status=COMPLETED`, same
+`crate_uid`; run the lineage auditor (above) — expect **0 findings**.
 
 ## Sad path scenarios
 
