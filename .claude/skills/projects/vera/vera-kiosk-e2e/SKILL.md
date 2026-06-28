@@ -16,6 +16,11 @@ Playwright MCP tools, reading the page semantically (accessibility snapshots)
 and interacting by intent, not by hardcoded selectors. If the UI changes,
 you adapt.
 
+A complete run has **two mandatory halves**: the kiosk part-lifecycle
+walk (pressing → crating) AND the product configuration tests (see
+"Product configuration testing (MANDATORY)" below). Skipping the
+product-config half means the run is incomplete.
+
 ## Prerequisites
 
 - Playwright MCP tools must be available (browser_navigate, browser_snapshot,
@@ -95,10 +100,71 @@ async upload to complete before checking the submit button state.
 - To create a pressing with a part, pass `?part_id={uuid}&kiosk=true`
 - The scanner requires an existing GENERATION record; the add form creates
   one if a part_id is provided
+- **ERP/work-order path:** to create the GENERATION the way W-Cell does —
+  carrying `work_order_ref` + `recipe_reference{part_type, surf, variant}`
+  so the press resolves the recipe by its `(part_type, surface, variant)`
+  key — POST the machine API directly (the old `scripts/test_machine_generation_wo.py`
+  is **gone**). With `MACHINE_API_TOKEN` set, send header `X-Machine-Token`:
+  ```bash
+  TOKEN=$(docker exec vera-web sh -lc 'printf %s "$MACHINE_API_TOKEN"')
+  # start — machine_id is REQUIRED; part_type is the sku_code (CS/SP/...)
+  curl -s -X POST -H "X-Machine-Token: $TOKEN" -H 'Content-Type: application/json' \
+    -d '{"machine_id":"CELL-1","part_id":"<uuid>","work_order_ref":"WO-...",
+         "recipe_reference":{"part_type":"SP","variant":"001","surf":"EL"}}' \
+    http://localhost:8787/api/machine/process/generation/start
+  # complete — body MUST contain a "data" object or it 500s (see finding)
+  curl -s -X POST -H "X-Machine-Token: $TOKEN" -H 'Content-Type: application/json' \
+    -d '{"data":{"success":true}}' \
+    "http://localhost:8787/api/machine/process/generation/complete?process_uid=<uid>&machine_id=CELL-1"
+  ```
+  **Finding (brittle):** `generation/complete` reads `generation_data.data`, but
+  `GenerationCompleteData` has no fields → a body without a top-level `data` key
+  raises `AttributeError` → HTTP 500. Always pass `{"data":{...}}`. Full
+  recipe-module coverage lives in `vera-product-e2e` Phase D.
 - After selecting Press + Part Type, finishing layer SKU fields appear
   dynamically. Type SKUs slowly (`slowly: true`) and Tab out to trigger
-  validation. Known SKUs: `C-P-CINZA`, `C-P-NogalCatedral`
+  validation. Known SKUs (ERP item codes since the MS cutover): `A02002` (Cinza), `A02001` (Nogal Catedral)
 - A confirmation dialog appears on submit -- handle with `browser_handle_dialog`
+
+### Data schema (`process_record.data`) — verify against these
+
+- **`process_record.data` is Postgres `json`, not `jsonb`.** DB-verification
+  SQL that uses jsonb operators (`?`, `#>`, `jsonb_set`, `@>`) must cast
+  `pr.data::jsonb` first (else `operator does not exist: json ? unknown`).
+  `->`/`->>` work on `json` directly. (The read-only prod mirror's `\d+`
+  misreports it as `jsonb` — don't trust that.)
+
+- **SP is a 4-slot, per-slot type.** A Standard Panel (`SP`) presses with
+  `data.slot_1..slot_4`, each a nested object
+  `{ "finishing_layer": "...", <defect fields> }` (legacy records use flat
+  `slot_N_finishing_layer` keys — handle both). The operator declares finishing
+  only on **slots 1 & 2**; the pairing is **slot_1↔slot_3, slot_2↔slot_4**
+  (odd↔odd, even↔even). So `slot_3.finishing_layer == slot_1`'s and
+  `slot_4 == slot_2`'s. (Historical pressing records were backfilled to carry
+  slot_3/slot_4 finishing — prod migration `skusync-20260628T002021Z`; new
+  records get it from the form.) Whether slot_1 == slot_2 is a per-order
+  coincidence — never assume it.
+
+- **SP trims into 4 children** (mold_slot `1,2,3,4`, all `child_type A`). Each
+  child's SKU `{FIN}` comes from its **paired** source slot by parity: odd
+  slots (1,3) take slot_1's finishing, even slots (2,4) take slot_2's. So when
+  slot_1 ≠ slot_2, children 2 & 4 carry a different finishing code than 1 & 3.
+  (CS/samples differ — full-mold front/back, 2 finishings per child; see
+  `vera-samples-e2e`.)
+
+- **`data.product_sku` snapshots are synced to the new grammar.** Child
+  SANDING/FRAME_PRESSING records carry a `product_sku` snapshot that must match
+  `part.product_sku` (June parts were reconciled by `skusync-20260628T002021Z`
+  OP1). A snapshot in the old format (e.g. `SPELEC001A` vs part `SPELAEC001`)
+  on a fresh part = regression.
+
+- **part_type is represented two ways today** (a known inconsistency with a
+  decided fix): `data.part_type` (top-level, pressing) = the **display name**
+  ("Standard Panel"), fed to SKU generation; `data.recipe_reference.part_type`
+  (GENERATION) = the **sku_code** ("SP"), read by the readiness gate/machine.
+  The accepted standard is to move both to `part_type_id` (FK) — **not yet
+  implemented**, so verify current behavior as-is, but don't author tests that
+  bake the name/code in as canonical.
 
 ### Verification methods
 
@@ -146,6 +212,27 @@ PRESSING (start) -> PRESSING (complete) -> TRIMMING -> SANDING -> FRAME_PRESSING
 After TRIMMING, the macropanel subdivides into child parts (typically 2 or 4
 depending on mold). The test picks the **first child** and continues the
 remaining stages with it.
+
+**Part-type coverage.** This walk (Phase 1 picks "Catalogue Products") proves
+the **CP catalogue route to CRATING** — CRATING is the terminal only for
+CP/legacy parts that have **no recipe route** (registry default).
+
+**Standard Panel (SP) does NOT end at CRATING** (verified 2026-06-28). SP is
+recipe-routed: the active SP recipe (per surface, variant `001` — recipe 6
+Ellipse / 7 Big Groove on staging) defines
+`GENERATION → PRESSING → TRIMMING → SANDING → FRAME_PRESSING → QUALITY_CHECK →
+PAINTING → FINISHING_QC → PACKING` — the **box PACKING terminal**, same as
+samples, NOT crating. Even a *manually* started SP press binds the recipe by
+`(part_type, surface, variant)`, so the part + its children inherit `recipe_id`
+and follow this route. SP still presses per-slot (4 slots) and trims into
+**4 children** (mold_slot 1–4) whose child SKUs pair finishing by slot parity
+(1↔3, 2↔4): pick a child from an **even** slot (2 or 4) and assert its `{FIN}`
+segment matches slot_2's finishing, not slot_1's (see Data schema). **Always
+read the part's `recipe_route` and follow it — never assume CRATING for SP.**
+
+The **Commercial Sample (CS)** route (full-mold front/back, FINISHING_QC + box
+PACKING, no FRAME_PRESSING) is owned by `vera-samples-e2e` — run that skill for
+CS.
 
 ### Phase 0: Login
 
@@ -235,10 +322,80 @@ new PENDING records, verify stages NOT selected don't have new records.
 Scan a part with completed QC/Crating record at the same station.
 Verify redo confirmation page, previous data shown, form reloads.
 
+## Product configuration testing (MANDATORY)
+
+This is **not optional**. Every full run MUST exercise the product
+configuration area (`/product/*`) and prove that what the supervisor
+configures actually drives the plant. The kiosk part-lifecycle walk
+above is necessary but not sufficient on its own.
+
+### Auth note (read first)
+
+The `/product/*` area is **supervisor-gated**. The kiosk login `taller`
+is an OPERATOR and gets 403 there. Drive these checks with a
+supervisor/admin session: ask the user for a credential, or create a
+throwaway supervisor test user (e.g. `UserService.create_user(...,
+role=SUPERVISOR)`) and **delete it + any test models afterward**. The
+Playwright MCP browser is an isolated context (not the user's Google
+session), so it must log in via the form explicitly.
+
+### Required checks
+
+1. **Declare + version a product model.** At `/product/models` →
+   "Declare new model": pick a surface pattern + a committed mold
+   version, set finishing suffix + count, submit. On the detail page,
+   "Edit draft" (change a facet, save), then "Commit" with a tag. Verify
+   the version flips Draft → Committed and is marked **Current**. Then
+   "New draft" and confirm it clones the committed facets. The git-like
+   draft→commit→activate lifecycle must hold.
+
+2. **Config edit leaves an audit trail.** Edit a config entity (a
+   finishing layer at `/product/finishing-layers/`, a part type, or a
+   surface pattern). Then open `/product/audit` and confirm a new
+   `config_audit` row appears for that entity_type with the right action
+   (create/update/delete) and actor. Auditing every config mutation is a
+   hard requirement -- a missing row is a FAIL.
+
+3. **Run-from-model stamps the data layer.** Start a pressing and pick a
+   product model in the form. After start, inspect
+   `process_record.data`: it MUST carry `product_model_version_id` (the
+   picked version) AND `mold_version_id` (the press's loaded version,
+   stamped at on_start). Both absent/null = FAIL.
+
+4. **SKU prefixes/suffixes compose from DB config (current grammar).**
+   Confirm the generated `product_sku` is built from the DB-backed codes,
+   not hardcoded. Parent = `{part_type.sku_code}{surface_pattern.sku_code}{version}`
+   (e.g. `CPEL01`, `SPEL001`, `CSDN001`). Child grammar (post
+   finishing-redesign migration, live on prod) varies by type:
+
+   | Type | Child grammar | Example |
+   |------|---------------|---------|
+   | SP / MP | `{PT}{SURF}{CHILD}{FIN}{VER}` | `SPELAEC001` |
+   | CS | `{PT}{SURF}{CHILD}{FIN1}{FIN2}{VER}` (two finishings, sorted) | `CSDNACMNC001` |
+   | CP / other | `{PT}{SURF}{FIN}{VER2}{CHILD}` (legacy order) | `CPBGEB01A` |
+
+   Cross-check every segment against the `part_type` / `surface_pattern` /
+   `finishing_layer` rows. Note the part-type prefix is the **sku_code**
+   (`CS`/`SP`/...), resolved from `part_type.sku_code`; a freshly-pressed
+   part still showing the old `SM` prefix is a regression (the SM→CS rename
+   should yield `CS`). See the data-schema section below for the SP per-slot
+   finishing pairing that drives the child `{FIN}`.
+
+### Product-config checklist (include in the report)
+
+- [ ] Declared a model and committed a version (Draft → Committed/Current)
+- [ ] "New draft" clones committed facets
+- [ ] A config edit produced a `config_audit` row at `/product/audit`
+- [ ] Pressing-from-model stamped `product_model_version_id` in `data`
+- [ ] Pressing stamped `mold_version_id` in `data`
+- [ ] Parent + child SKUs compose from the DB `sku_code` / `code` columns
+- [ ] Threw-away test user + test models cleaned up
+
 ## After the walk
 
 Print a summary table with PASS/FAIL/FINDING per scenario, then a
 part status matrix showing actual vs expected status for each outcome.
+Include the product-config checklist above with its results.
 
 For any FAIL or FINDING, include:
 - What was expected vs. what happened
