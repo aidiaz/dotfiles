@@ -166,6 +166,60 @@ async upload to complete before checking the submit button state.
   implemented**, so verify current behavior as-is, but don't author tests that
   bake the name/code in as canonical.
 
+### Data-contract auditor (schema conformance + model preservation)
+
+`data` is **stage-scoped and heterogeneous** — each stage handler stamps its own
+payload; there is no single envelope. So "schema consistency" means two distinct
+invariants, both checkable:
+
+1. **Per-stage key conformance** — every persisted key is *expected for that
+   stage* (input form fields + server-stamped keys). The formal contract lives
+   in code at **`app/models/process_data_contract.py`**: the input half is
+   *derived* from the Pydantic models in `process_data_schemas.py`; the
+   server-stamped half (identity snapshot, `child_parts`, `quality_outcome`,
+   container links, cascade-provenance markers, `images`) is declared there with
+   handler source refs. Unit-tested in `app/tests/test_process_data_contract.py`.
+2. **Model preservation** — the durable model lives on the **`part` row**
+   (`product_sku`, `recipe_id`, `child_type`, `parent_part_id`→parent UUID,
+   `mold_slot`, `crate_uid`, `package_uid`). Wherever a record's `data`
+   *re-snapshots* an identity key, it must equal the part row. It is NOT
+   uniformly restated: PRESSING/TRIMMING/SANDING/FRAME_PRESSING carry the
+   snapshot; QC and PAINTING carry none — that's expected, not drift.
+
+Run the auditor over a whole lineage (parent + all trim children), read-only,
+safe on staging or the prod mirror — pass any one part UUID:
+
+```bash
+docker exec vera-web sh -lc 'mkdir -p /service/scripts'
+docker cp scripts/audit_part_lineage.py vera-web:/service/scripts/
+docker exec -w /service vera-web sh -lc \
+  'PYTHONPATH=/service python scripts/audit_part_lineage.py <part-uuid>'
+# PASS/FAIL per record; exit 1 on any finding. --json for machine output.
+```
+
+Per-stage persisted-key map (what each stage's `data` should contain):
+
+| Stage | input-model keys | server-stamped keys |
+|---|---|---|
+| GENERATION | (free-form) | `work_order_ref`, `recipe_reference`, machine stamps |
+| PRESSING | press, part_type, surface_pattern, pressing_duration_minutes, continuation_status | `slot_<N>` dicts, `mold_id`, `mold_version_id`, `recipe_id`, `sku_version`, `config_snapshot_no`, `config_dirty` |
+| TRIMMING | cut_*/openings_*/non_sandable_*, horizontal_lines | **`child_parts[]`** {part_id, mold_slot, child_type, product_sku, continuation_status} |
+| SANDING | adhesive_pools_after_sanding, foam_*, scrapes_*, continuation_status | identity: `child_type`, `product_sku`, `parent_part_id`, `rejected_at_trimming` |
+| FRAME_PRESSING | (free-form) | identity snapshot + `auto_created_from_sanding` |
+| QUALITY_CHECK / FINISHING_QC | 11 ratings + defect flags, quality_outcome, notes | `quality_outcome`, identity snapshot |
+| PAINTING | package_uid, notes | (package-assignment; `created_from_qc` provenance) |
+| CRATING / PACKING | SharedDefectFields, crate_uid, product_label_printed | `quality_outcome`, `quality_source` |
+
+Shared/optional anywhere: `images`, `start_time`, `revision_history`, `_redo`,
+machine stamps, `reprocess_*`, and all `*_from_*` cascade-provenance markers.
+
+> **Known anomaly the auditor catches:** GENERATION-complete via the machine API
+> nests the posted body as a literal `data` key inside `record.data` (because
+> `GenerationCompleteData` has no fields + `extra="allow"`; the brittle
+> `generation/complete` contract forces a `{"data":{...}}` wrapper). Shows up as
+> `unexpected key 'data'` on the GENERATION record — a real symptom, not a
+> false positive.
+
 ### Verification methods
 
 Always verify outcomes using three approaches:
