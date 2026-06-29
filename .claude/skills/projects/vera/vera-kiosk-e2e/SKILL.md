@@ -181,7 +181,7 @@ invariants, both checkable:
    handler source refs. Unit-tested in `app/tests/test_process_data_contract.py`.
 2. **Model preservation** — the durable model lives on the **`part` row**
    (`product_sku`, `recipe_id`, `child_type`, `parent_part_id`→parent UUID,
-   `mold_slot`, `crate_uid`, `package_uid`). Wherever a record's `data`
+   `mold_slot`, `crate_uid`, `box_uid`, `package_uid`). Wherever a record's `data`
    *re-snapshots* an identity key, it must equal the part row. It is NOT
    uniformly restated: PRESSING/TRIMMING/SANDING/FRAME_PRESSING carry the
    snapshot; QC and PAINTING carry none — that's expected, not drift.
@@ -208,7 +208,8 @@ Per-stage persisted-key map (what each stage's `data` should contain):
 | FRAME_PRESSING | (free-form) | identity snapshot + `auto_created_from_sanding` |
 | QUALITY_CHECK / FINISHING_QC | 11 ratings + defect flags, quality_outcome, notes | `quality_outcome`, identity snapshot |
 | PAINTING | package_uid, notes | (package-assignment; `created_from_qc` provenance) |
-| CRATING / PACKING | SharedDefectFields, crate_uid, product_label_printed | `quality_outcome`, `quality_source` |
+| CRATING | SharedDefectFields, crate_uid, product_label_printed | `quality_outcome`, `quality_source` |
+| PACKING | SharedDefectFields, product_label_printed | `quality_outcome`, `quality_source`, **`box_uid`** |
 
 Shared/optional anywhere: `images`, `start_time`, `revision_history`, `_redo`,
 machine stamps, `reprocess_*`, and all `*_from_*` cascade-provenance markers.
@@ -371,16 +372,27 @@ For each stage, the pattern is:
 3. **At capacity the box AUTO-SEALS** — no separate "complete" click: the page
    shows "Box BOX-xxxxxxx packed, label printed", every PACKING record in the
    box flips to **COMPLETED**, and each part flips to **COMPLETED** with
-   `part.crate_uid = <box uid>` (the box reuses the `crate_uid` column).
+   `part.box_uid = <box uid>`.
 4. **The open-box session is NOT persisted across navigation.** If you leave
    `/kiosk/web/PACKING` before sealing, re-scan the first part to reopen the box
    (its PACKING record is still PENDING), then scan the rest.
+
+**Box is its own container (since 2026-06-28, migration 066).** A box is NOT a
+crate — it's the `box` table with `part.box_uid` (FK), distinct from `crate`/
+`part.crate_uid` (bulk → storage). The box uid is **`BOX-<7 hex>`**
+(`sha1(uuid4)[:7]`, e.g. `BOX-d7fb992`), minted by `BoxWriter`; the crate
+date-sequence `BOX-YYYYMMDD-NNN` form is NOT used by the samples/pair-box
+terminal. The PACKING record `data` stamps **`box_uid`** (not `crate_uid`).
+Handlers: `TerminalPackagingHandler` base → `CratingHandler` (crate_uid) +
+`BoxPackingHandler` (box_uid). The lineage auditor maps both `crate_uid` and
+`box_uid` as identity keys.
 
 So filling an SP box needs **two same-SKU children** walked through the full
 route. With parity SKUs (slots 1&3 = one finishing, 2&4 = another), the two
 odd-slot children (e.g. both `SPELAEC001`) fill one box; the two even-slot
 children fill another. Verify after seal: both parts `status=COMPLETED`, same
-`crate_uid`; run the lineage auditor (above) — expect **0 findings**.
+`box_uid`, a `box` row exists (no crate row); run the lineage auditor (above) —
+expect **0 findings**.
 
 ## Sad path scenarios
 
