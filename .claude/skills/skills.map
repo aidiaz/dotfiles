@@ -9,5 +9,7 @@
 # Edit this file when a project repo lives at a non-standard path or a new
 # project gains its first skill, then run ./install.sh
 global          .claude/skills                  each
-projects/vera   developer/vera/.claude/skills   dir
 projects/1ta    developer/1ta/.claude/skills    dir
+# vera skills are repo-canonical now: committed at developer/vera/.agents/skills
+# with a committed .claude/skills -> ../.agents/skills symlink inside the repo.
+# Dotfiles no longer owns or installs them.
