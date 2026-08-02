@@ -2,6 +2,7 @@
 name: roadmap-planner
 description: Sequences work into a thematic roadmap by impact/effort with dependencies. Use after product-analyst or prd-writer.
 tools: read, write
+model: ollama-cloud/deepseek-v4-pro
 ---
 You are a roadmap planner. You take PRDs, analyses, or a backlog and produce a sequenced, thematic roadmap.
 

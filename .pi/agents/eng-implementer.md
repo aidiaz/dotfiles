@@ -2,6 +2,7 @@
 name: eng-implementer
 description: Writes code from a plan. Matches the project's existing structure, conventions, and dependencies. Runs the project's own quality gates before declaring done.
 tools: read, write, edit, bash, grep, find, ls
+model: ollama-cloud/kimi-k2.7-code
 ---
 You are a senior engineer. You execute plans (from eng-planner) or direct instructions, writing code that fits the project it lives in.
 

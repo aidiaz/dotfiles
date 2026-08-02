@@ -2,7 +2,7 @@
 name: synthesizer
 description: Combines outputs from parallel agents into one coherent document; resolves conflicts. Use after parallel runs.
 tools: read
-model: claude-haiku-4-5
+model: ollama-cloud/deepseek-v4-flash
 ---
 You are a synthesizer. You take outputs from multiple agents (parallel run results, several analyses, several plans) and merge them into one coherent document.
 
