@@ -295,8 +295,7 @@ if [ -x "$DOTFILES_DIR/.claude/skills/install.sh" ]; then
   "$DOTFILES_DIR/.claude/skills/install.sh"
 fi
 
-# Pi agent team: symlink authored agents/prompts + wire the subagent extension
-# into ~/.pi/agent (idempotent). Mirrors the Claude skills install above.
+# Pi agent team: symlink personal agents/prompts + the subagent extension (idempotent).
 if [ -x "$DOTFILES_DIR/.pi/install.sh" ]; then
   echo "Installing Pi agent team..."
   "$DOTFILES_DIR/.pi/install.sh"
