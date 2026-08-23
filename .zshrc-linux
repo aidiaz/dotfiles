@@ -12,7 +12,6 @@ source "${ZINIT_HOME}/zinit.zsh"
 
 # Shell integrations
 eval "$(fzf --zsh)"
-eval "$(zoxide init --cmd cd zsh)"
 # Completions must be initialised BEFORE fzf-tab loads: fzf-tab hooks the
 # completion system at load time, and if compinit has not run yet the hook
 # does not take, so the first TAB only initialises and a second is needed to
@@ -103,3 +102,8 @@ export PATH=/home/aidiaz/.kilo/bin:$PATH
 
 # Added by Antigravity CLI installer
 export PATH="/home/aidiaz/.local/bin:$PATH"
+
+# zoxide LAST. It replaces `cd` (--cmd cd) and hooks chpwd, so anything
+# sourced after it can end up wrapping or shadowing that hook. zoxide's own
+# doctor warns when it is not initialised at the end of the file.
+eval "$(zoxide init --cmd cd zsh)"
