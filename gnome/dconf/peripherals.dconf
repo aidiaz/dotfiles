@@ -1,0 +1,13 @@
+[keyboard]
+numlock-state=false
+
+[mouse]
+accel-profile='default'
+left-handed=false
+speed=1.0
+
+[touchpad]
+accel-profile='flat'
+click-method='fingers'
+speed=0.36521739130434772
+two-finger-scrolling-enabled=true

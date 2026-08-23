@@ -1,0 +1,15 @@
+# GNOME Shell extensions, user-installed (~/.local/share/gnome-shell/extensions).
+# Install with `gnome-extensions install`, the Extension Manager GUI, or
+# extensions.gnome.org. Settings come back with dconf/shell-extensions.dconf.
+#
+# UUID                                                  NAME
+blur-my-shell@aunetx                                    Blur my Shell
+bottom-dash-panel@fthx                                  Bottom Dash Panel
+dash-in-panel@fthx                                      Dash in Panel
+user-theme@gnome-shell-extensions.gcampax.github.com    User Themes
+
+# Shipped with Ubuntu, no install needed, listed for completeness:
+#   ding@rastersoft.com
+#   tiling-assistant@ubuntu.com
+#   snapd-search-provider@canonical.com
+#   web-search-provider@ubuntu.com
