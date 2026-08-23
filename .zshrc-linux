@@ -13,15 +13,20 @@ source "${ZINIT_HOME}/zinit.zsh"
 # Shell integrations
 eval "$(fzf --zsh)"
 eval "$(zoxide init --cmd cd zsh)"
-# Add in zsh plugins
-zinit light zsh-users/zsh-syntax-highlighting
+# Completions must be initialised BEFORE fzf-tab loads: fzf-tab hooks the
+# completion system at load time, and if compinit has not run yet the hook
+# does not take, so the first TAB only initialises and a second is needed to
+# actually show the menu.
 zinit light zsh-users/zsh-completions
-zinit light zsh-users/zsh-autosuggestions
-zinit light Aloxaf/fzf-tab
-# Load completions
 autoload -Uz compinit && compinit
-
 zinit cdreplay -q
+
+# fzf-tab after compinit, and before any plugin that wraps widgets.
+zinit light Aloxaf/fzf-tab
+
+# Widget-wrapping plugins last; syntax-highlighting must be the very last.
+zinit light zsh-users/zsh-autosuggestions
+zinit light zsh-users/zsh-syntax-highlighting
 
 # History
 HISTSIZE=1000000
