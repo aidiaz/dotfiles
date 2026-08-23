@@ -611,7 +611,11 @@ require("lazy").setup({
 	{ -- Fuzzy Finder (files, lsp, etc)
 		"nvim-telescope/telescope.nvim",
 		event = "VimEnter",
-		branch = "0.1.x",
+		-- master, not 0.1.x: that branch was last touched 2024-05 and still
+		-- calls vim.lsp.util.jump_to_location, deprecated in nvim 0.11 and
+		-- removed in 0.12. It fires on `gd` whenever there is exactly one
+		-- definition, because telescope skips the picker and jumps directly.
+		branch = "master",
 		dependencies = {
 			"nvim-lua/plenary.nvim",
 			{ -- If encountering errors, see telescope-fzf-native README for installation instructions
