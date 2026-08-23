@@ -1,0 +1,171 @@
+#cloud-config
+# Ubuntu autoinstall (subiquity) for fabtech-02.
+#
+# Derived from the live machine on 2026-08-23 (Ubuntu 26.04 "resolute").
+# This provisions the BASE SYSTEM ONLY. It does not restore data — identity,
+# history, browser profiles, developer/ and Docker volumes still come from the
+# encrypted Google Drive backup. See ~/restore/README.md.
+#
+# USAGE
+#   1. Generate a password hash and paste it into identity.password below:
+#        openssl passwd -6          (prompts twice, nothing installed needed)
+#      Alternatives: `mkpasswd -m sha-512` (apt install whois), or passlib.
+#      NOTE: the `python3 -c 'import crypt'` recipe in most autoinstall guides
+#      is dead -- crypt was removed from the stdlib in Python 3.13.
+#   2. Put this file plus an empty `meta-data` file on a FAT32 USB stick
+#      labelled CIDATA, alongside the Ubuntu Server ISO on another stick:
+#        touch meta-data
+#   3. Boot the installer and append to the kernel command line:
+#        autoinstall ds=nocloud;s=/cdrom/    (or ;s=http://host/path/ to serve it)
+#   4. Or with a desktop ISO, place as /autoinstall.yaml at the ISO root.
+#
+# WARNING: storage.layout wipes the matched disk without prompting.
+
+autoinstall:
+  version: 1
+
+  # Drop a section name in here to be asked about it interactively instead of
+  # having it applied silently. `storage` is the usual candidate on a machine
+  # whose disk you are not 100% sure about.
+  interactive-sections: []
+
+  locale: en_US.UTF-8
+  keyboard:
+    layout: us
+  timezone: America/Santiago
+
+  identity:
+    hostname: fabtech-02
+    username: aidiaz
+    realname: "Andres Diaz"
+    password: "$6$B60EkIPETgs8xuES$W0N2mo3br3ErGDmCmwD6DT2ywVzijxUAja.vWaLQmcRgza5uaT0ALS1XGvR9CcBgmHOxUuqqu8OHiopVRD9H01"
+
+  ssh:
+    install-server: true
+    allow-pw: true
+
+  # Single 476 GB NVMe: 1 GB EFI + rest ext4 + swapfile. Matches the layout
+  # this machine actually runs. `direct` = no LVM, no LUKS.
+  storage:
+    layout:
+      name: direct
+      match:
+        path: /dev/nvme0n1
+
+  # Base apt behaviour. Third-party repos (docker, tailscale, wezterm, chrome,
+  # vscode) are deliberately NOT here: their keyrings need fetching and their
+  # suite names change per release, which is exactly what broke the 24.04 ->
+  # 26.04 restore. dotfiles/setup.sh adds them after first boot.
+  apt:
+    preserve_sources_list: false
+    geoip: true
+
+  packages:
+    # shell + cli
+    - zsh
+    - tmux
+    - fzf
+    - ripgrep
+    - fd-find
+    - bat
+    - zoxide
+    - htop
+    - tree
+    - xclip
+    - pv
+    - lm-sensors
+    - nmap
+    - iperf3
+    - traceroute
+    - sshfs
+    - openssh-server
+    - apt-transport-https
+    # build toolchain
+    - build-essential
+    - gcc
+    - g++
+    - clang
+    - cmake
+    - make
+    - bison
+    - flex
+    - nasm
+    - gettext
+    - golang-go
+    - nodejs
+    - python3-dev
+    - python3-pip
+    - python3-netifaces
+    - sqlite3
+    # dev headers
+    - libpq5
+    - libpq-dev
+    - libmariadb-dev
+    - libcups2-dev
+    - libgtk2.0-dev
+    - libnss3-tools
+    - libfuse2t64
+    - libegl-dev
+    - libgl-dev
+    - libgles-dev
+    - libgles1
+    - libglvnd-dev
+    - libglvnd-core-dev
+    - libglx-dev
+    - libopengl-dev
+    # services
+    - mariadb-server
+    - mariadb-client
+    - redis-server
+    # desktop
+    - gnome-tweaks
+    - gnome-shell-extension-manager
+    # misc
+    - vlc
+    - rpi-imager
+    - wireshark
+    - tshark
+    - mtools
+    # needed by late-commands / first boot
+    - git
+    - curl
+    - rclone
+    - zstd
+    - gnupg
+
+  # NOT-APT APPS, for the record: Obsidian is an AppImage living in
+  # ~/Applications (restored with tier 1, needs libfuse2t64 which is above).
+  # It self-updates into ~/.config/obsidian, so the running version is newer
+  # than the AppImage filename suggests. It ships no .desktop entry -- create
+  # one in ~/.local/share/applications or it never appears in the app grid.
+
+  snaps:
+    # Only the ones actually chosen; core*/gnome-* bases are pulled in as deps.
+    - name: firefox
+    - name: discord
+    - name: postman
+      channel: v11/stable
+    - name: notion-desktop
+    - name: mqtt-explorer
+
+  late-commands:
+    # Passwordless sudo is NOT set up here on purpose — the restore needs an
+    # interactive sudo anyway and this box is a laptop, not a CI runner.
+
+    # Hand the first-boot work to the dotfiles repo so there is exactly one
+    # place that knows how to build this environment.
+    - curtin in-target --target=/target -- su - aidiaz -c
+        "git clone https://github.com/aidiaz/dotfiles.git ~/dotfiles || true"
+    - |
+      cat > /target/etc/profile.d/99-first-boot-hint.sh <<'EOF'
+      # Removed by ~/dotfiles/setup.sh once bootstrap has run.
+      if [ ! -e "$HOME/.config/wezterm/wezterm.lua" ] && [ -t 1 ]; then
+        echo ""
+        echo "  fabtech-02 first boot. Finish the environment with:"
+        echo "    cd ~/dotfiles && ./setup.sh"
+        echo "  Then restore data per ~/dotfiles/autoinstall/RESTORE-NOTES.md"
+        echo ""
+      fi
+      EOF
+
+  shutdown: reboot
