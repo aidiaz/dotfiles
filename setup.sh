@@ -60,6 +60,7 @@ install_dependencies() {
       if ! command_exists oh-my-posh; then pkgs_to_install_brew+=("oh-my-posh"); else echo "Oh My Posh is already installed."; fi
       if ! command_exists zoxide; then pkgs_to_install_brew+=("zoxide"); else echo "Zoxide is already installed."; fi
       if ! command_exists fzf; then pkgs_to_install_brew+=("fzf"); else echo "fzf is already installed."; fi
+      if ! command_exists uv; then pkgs_to_install_brew+=("uv"); else echo "uv is already installed."; fi
 
       # Install collected Homebrew packages
       if [ ${#pkgs_to_install_brew[@]} -gt 0 ]; then
@@ -105,7 +106,7 @@ install_dependencies() {
         if ! command_exists nvim; then pkgs_to_install_apt+=("neovim"); fi
         if ! command_exists fd; then pkgs_to_install_apt+=("fd-find"); fi
         if ! command_exists tmux; then pkgs_to_install_apt+=("tmux"); fi
-        if ! command_exists python3.12-venv; then pkgs_to_install_apt+=("python3.12-venv"); fi
+        if ! dpkg -s python3-venv >/dev/null 2>&1; then pkgs_to_install_apt+=("python3-venv"); fi
         if ! dpkg -s build-essential >/dev/null 2>&1; then pkgs_to_install_apt+=("build-essential"); fi
         if ! command_exists gdb; then pkgs_to_install_apt+=("gdb"); fi
         if ! command_exists clang; then pkgs_to_install_apt+=("clang"); fi
@@ -114,7 +115,8 @@ install_dependencies() {
         local install_node_from_nodesource=false
         if command_exists node; then
             current_node_version=$(node -v)
-            if [[ "$current_node_version" == v20.* ]]; then
+            node_major="${current_node_version#v}"; node_major="${node_major%%.*}"
+            if [ "$node_major" -ge 20 ]; then
                 if ! command_exists npm; then pkgs_to_install_apt+=("npm"); fi
             else install_node_from_nodesource=true; fi
         else install_node_from_nodesource=true; fi
@@ -177,10 +179,32 @@ install_dependencies() {
                 "$HOME/.fzf/install" --all
             else echo "git needed for fzf on Linux."; fi
         else echo "fzf already installed."; fi
+
+        # uv (curl script) - Python project manager; not packaged in Ubuntu
+        if ! command_exists uv; then
+            if command_exists curl; then
+                echo "Installing uv (Linux)..."
+                curl -LsSf https://astral.sh/uv/install.sh | sh
+                export PATH="$HOME/.local/bin:$PATH"   # uv lands here; pick it up now
+            else echo "curl needed for uv on Linux."; fi
+        else echo "uv already installed."; fi
     fi # End of if command_exists apt
   else
     echo "Unsupported operating system: $os_type. Skipping OS-specific package installations."
   fi # End of OS type check
+
+  # --- uv global tools --- (Common)
+  # Project venvs come from `uv sync` per project; these two are global CLIs.
+  if command_exists uv; then
+    if ! command_exists bench; then
+      echo "Installing frappe-bench via uv..."
+      uv tool install frappe-bench
+    else echo "frappe-bench (bench) already installed."; fi
+    if ! command_exists headroom; then
+      echo "Installing headroom-ai via uv..."
+      uv tool install headroom-ai
+    else echo "headroom-ai already installed."; fi
+  else echo "uv not found; skipping uv tool installs."; fi
 
   # --- Tmux Plugin Manager (TPM) --- (Common, assumes git/tmux are present)
   echo "Checking Tmux Plugin Manager (TPM)..."
@@ -193,6 +217,39 @@ install_dependencies() {
       else echo "Failed to clone TPM repository."; fi
     else echo "TPM already found at $tpm_install_dir."; fi
   else echo "tmux and git are required for TPM. One or both not found. Skipping TPM."; fi
+
+  # Install the declared TPM plugins. Cloning tpm alone leaves tmux with a
+  # default status bar until someone presses prefix+I by hand -- the theme
+  # silently never loads. install_plugins is idempotent.
+  if [ -x "$tpm_install_dir/bin/install_plugins" ]; then
+    echo "Installing tmux plugins..."
+    tmux new-session -d -s __tpm_bootstrap 2>/dev/null
+    "$tpm_install_dir/bin/install_plugins" >/dev/null 2>&1 && echo "tmux plugins installed."
+    tmux kill-session -t __tpm_bootstrap 2>/dev/null
+  fi
+
+  # tmux at login. The unit on the old machine used Type=forking, but
+  # `tmux new-session -d` forks and exits, so systemd saw no main process,
+  # marked the unit dead and ran its own ExecStop -- killing the server it
+  # had just started. oneshot + RemainAfterExit keeps the unit active.
+  if command_exists tmux && command_exists systemctl; then
+    mkdir -p "$HOME/.config/systemd/user"
+    cat > "$HOME/.config/systemd/user/tmux.service" <<'UNIT'
+[Unit]
+Description=Start tmux at login
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/tmux new-session -s default -d
+ExecStop=/usr/bin/tmux kill-server
+
+[Install]
+WantedBy=default.target
+UNIT
+    systemctl --user daemon-reload 2>/dev/null
+    systemctl --user enable --now tmux.service 2>/dev/null && echo "tmux.service enabled."
+  fi
 
   echo "Dependency check and tool installation phase complete."
 }
@@ -214,6 +271,7 @@ config_targets_to_ensure_parents_for=(
     "$config_folder/tmux/tmux.conf"
     "$config_folder/ohmyposh/catppuccin.omp.json"
     "$config_folder/nvim"
+    "$config_folder/wezterm/wezterm.lua"
 )
 for target_path in "${config_targets_to_ensure_parents_for[@]}"; do
   mkdir -p "$(dirname "$target_path")"
@@ -257,6 +315,7 @@ symlinks=(
   ["$DOTFILES_DIR/.gitconfig"]="$HOME/.gitconfig"
   ["$DOTFILES_DIR/tmux/tmux.conf"]="$config_folder/tmux/tmux.conf"
   ["$DOTFILES_DIR/ohmyposh/catppuccin.omp.json"]="$config_folder/ohmyposh/catppuccin.omp.json"
+  ["$DOTFILES_DIR/wezterm/wezterm.lua"]="$config_folder/wezterm/wezterm.lua"
   ["$DOTFILES_DIR/.claude/agents"]="$HOME/.claude/agents"
 )
 
