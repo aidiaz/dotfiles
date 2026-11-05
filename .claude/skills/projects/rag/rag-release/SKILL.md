@@ -60,12 +60,21 @@ the GCP login.
    rag-poll --region us-central1` and its logs. A manual `gcloud run jobs execute
    rag-poll` is a safe smoke test even with the quota at 0: it polls Drive, queues
    files and fails only at starting rag-ingest.
-6. **Quota approved**: `infra-var.py poll_paused false`, PR, merge. The poller's
-   first run queues all of W-CORE and starts rag-ingest: the first full ingest,
-   hours on the L4, and the run that migrates Cloud SQL. From then on
-   `0001_init.sql` is frozen; schema changes are new migration files only.
+6. **Unpause** once the first ingest is through (rag-ops has that sequence):
+   `infra-var.py poll_paused false`, PR, merge. The L4 quota was denied
+   (2026-11-03); `ingest_accelerator = cpu` until it is granted, and
+   `RAG_DOCLING_DEVICE` follows it.
 7. **Done criterion (A4)**: edit a doc in W-CORE; it appears in `search_segment`
    within one poll interval plus the quiet period (15 + 5 minutes).
+
+Schema: `0001_init.sql` is deployed and frozen; changes are new migration files
+(rag-migration) and apply at the next rag-ingest start, not at the Terraform apply.
+
+**Two cloud-infra PRs at once**: when a cloud-infra change depends on code in
+the bump (a role the image creates, an env the code reads), the bump merges and
+applies first, then the dependent PR. Merged the other way round, every
+rag-ingest start fails until the bump is applied; harmless only while the
+scheduler is paused and nobody executes the job.
 
 ## Rollback and redeploy
 
