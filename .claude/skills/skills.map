@@ -13,4 +13,5 @@ projects/1ta    developer/1ta/.claude/skills    dir
 # vera skills are repo-canonical now: committed at developer/vera/.agents/skills
 # with a committed .claude/skills -> ../.agents/skills symlink inside the repo.
 # Dotfiles no longer owns or installs them.
-projects/rag    developer/rag/.claude/skills    dir
+# rag skills are repo-canonical: committed at developer/rag/.agents/skills with a
+# committed .claude/skills -> ../.agents/skills symlink inside the repo.
